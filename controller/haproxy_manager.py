@@ -63,7 +63,7 @@ class HAProxyManager:
     async def reload(self):
         """Render config and reload HAProxy"""
         await self.render_config()
-        docker_manager.reload_haproxy()
+        await docker_manager.reload_haproxy()
 
 
 # Global instance

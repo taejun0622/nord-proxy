@@ -42,15 +42,17 @@ class DockerManager:
         """Generate worker container name"""
         return f"{config.WORKER_PREFIX}-{cc}-{index}"
 
-    def _get_container_ip(self, container) -> Optional[str]:
+    async def _get_container_ip(self, container) -> Optional[str]:
         """Get container IP address from network"""
-        container.reload()
+        await asyncio.to_thread(container.reload)
         networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
         network_info = networks.get(config.DOCKER_NETWORK, {})
         return network_info.get("IPAddress")
 
     async def create_worker(self, cc: str, name: Optional[str] = None) -> Worker:
         """Create a new gluetun worker container"""
+        logger.info(f"Starting worker creation: {name or 'auto-name'}")
+
         # Find next available index if name not provided
         if not name:
             workers = await state_manager.get_workers_by_cc(cc)
@@ -65,6 +67,8 @@ class DockerManager:
                     pass
             next_index = max(indices) + 1 if indices else 1
             name = self._get_worker_name(cc, next_index)
+
+        logger.info(f"Creating worker with name: {name}")
 
         # Country code mapping (NordVPN uses full country names)
         country_map = {
@@ -95,7 +99,8 @@ class DockerManager:
 
         # Create container
         try:
-            container = self.client.containers.run(
+            container = await asyncio.to_thread(
+                self.client.containers.run,
                 config.WORKER_IMAGE,
                 name=name,
                 environment=environment,
@@ -109,7 +114,7 @@ class DockerManager:
 
             # Wait for container to get IP
             await asyncio.sleep(2)
-            ip = self._get_container_ip(container)
+            ip = await self._get_container_ip(container)
 
             if not ip:
                 raise Exception(f"Failed to get IP for container {name}")
@@ -128,8 +133,8 @@ class DockerManager:
             logger.error(f"Failed to create worker {name}: {e}")
             # Cleanup if creation failed
             try:
-                container = self.client.containers.get(name)
-                container.remove(force=True)
+                container = await asyncio.to_thread(self.client.containers.get, name)
+                await asyncio.to_thread(container.remove, force=True)
             except:
                 pass
             raise Exception(f"DOCKER_ERROR: {str(e)}")
@@ -137,8 +142,8 @@ class DockerManager:
     async def remove_worker(self, name: str):
         """Remove a worker container"""
         try:
-            container = self.client.containers.get(name)
-            container.remove(force=True)
+            container = await asyncio.to_thread(self.client.containers.get, name)
+            await asyncio.to_thread(container.remove, force=True)
             logger.info(f"Removed container: {name}")
             await state_manager.remove_worker(name)
         except docker.errors.NotFound:
@@ -151,13 +156,13 @@ class DockerManager:
     async def restart_worker(self, name: str) -> Worker:
         """Restart a worker container (for IP rotation)"""
         try:
-            container = self.client.containers.get(name)
-            container.restart()
+            container = await asyncio.to_thread(self.client.containers.get, name)
+            await asyncio.to_thread(container.restart)
             logger.info(f"Restarted container: {name}")
 
             # Wait for new IP
             await asyncio.sleep(3)
-            ip = self._get_container_ip(container)
+            ip = await self._get_container_ip(container)
 
             if not ip:
                 raise Exception(f"Failed to get IP after restart for {name}")
@@ -187,16 +192,32 @@ class DockerManager:
         if replicas < 0:
             raise Exception("BAD_REQUEST: replicas must be >= 0")
 
-        # Scale up
+        # Scale up (parallel creation with pre-allocated names)
         if replicas > current_count:
-            for _ in range(replicas - current_count):
-                await self.create_worker(cc)
+            # Pre-allocate indices to avoid race conditions
+            indices = []
+            for w in current_workers:
+                try:
+                    parts = w.name.split('-')
+                    if len(parts) >= 3:
+                        indices.append(int(parts[-1]))
+                except:
+                    pass
+            next_index = max(indices) + 1 if indices else 1
 
-        # Scale down
+            # Create tasks with pre-assigned names
+            tasks = []
+            for i in range(replicas - current_count):
+                name = self._get_worker_name(cc, next_index + i)
+                tasks.append(self.create_worker(cc, name=name))
+
+            await asyncio.gather(*tasks)
+
+        # Scale down (parallel removal)
         elif replicas < current_count:
             workers_to_remove = current_workers[replicas:]
-            for worker in workers_to_remove:
-                await self.remove_worker(worker.name)
+            tasks = [self.remove_worker(worker.name) for worker in workers_to_remove]
+            await asyncio.gather(*tasks)
 
         # Return updated list
         return await state_manager.get_workers_by_cc(cc)
@@ -215,12 +236,12 @@ class DockerManager:
         new_worker = await self.create_worker(new_cc, name=name)
         return new_worker
 
-    def reload_haproxy(self):
+    async def reload_haproxy(self):
         """Send reload signal to HAProxy container"""
         try:
-            container = self.client.containers.get(config.HAPROXY_CONTAINER)
+            container = await asyncio.to_thread(self.client.containers.get, config.HAPROXY_CONTAINER)
             # Send SIGUSR2 for graceful reload
-            container.kill(signal="SIGUSR2")
+            await asyncio.to_thread(container.kill, signal="SIGUSR2")
             logger.info("HAProxy reloaded")
         except docker.errors.NotFound:
             logger.warning(f"HAProxy container not found: {config.HAPROXY_CONTAINER}")
