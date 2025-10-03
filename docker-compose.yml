@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  haproxy:
+    image: haproxy:2.8-alpine
+    container_name: haproxy
+    ports:
+      - "8080:8080"
+    volumes:
+      - haproxy-config:/etc/haproxy
+    networks:
+      - nord-proxy-net
+    restart: unless-stopped
+    depends_on:
+      - controller
+    command: haproxy -f /etc/haproxy/haproxy.cfg
+
+  controller:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: controller
+    ports:
+      - "8000:8000"
+    environment:
+      - NORD_USER=${NORD_USER}
+      - NORD_PASS=${NORD_PASS}
+      - API_KEY=${API_KEY:-}
+      - STATE_FILE=/app/state/state.json
+      - HAPROXY_TEMPLATE=/app/haproxy/haproxy.tpl.cfg
+      - HAPROXY_CONFIG=/etc/haproxy/haproxy.cfg
+      - DOCKER_NETWORK=nord-proxy-net
+      - HAPROXY_CONTAINER=haproxy
+      - TZ=${TZ:-Asia/Seoul}
+      - DOCKER_HOST=unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./state:/app/state
+      - haproxy-config:/etc/haproxy
+    networks:
+      - nord-proxy-net
+    restart: unless-stopped
+
+networks:
+  nord-proxy-net:
+    name: nord-proxy-net
+    driver: bridge
+
+volumes:
+  haproxy-config:
