@@ -26,17 +26,28 @@ cp .env.example .env
 docker-compose up -d
 ```
 
+### 2.5. API 보안 (권장)
+
+컨트롤러 API를 보호하려면 `.env`에 `API_KEY`를 설정하고, 모든 API 호출에 `X-API-Key` 헤더를 포함하세요.
+
+예시:
+```
+curl -H "X-API-Key: <API_KEY>" http://localhost:8000/status
+```
+
 ### 3. 워커 생성
 
 ```bash
 # 미국 워커 2개 생성
 curl -X POST http://localhost:8000/scale \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"cc":"us","replicas":2}'
 
 # 프랑스 워커 1개 생성
 curl -X POST http://localhost:8000/scale \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"cc":"fr","replicas":1}'
 ```
 
@@ -54,13 +65,14 @@ curl -x http://fr:any@localhost:8080 http://ifconfig.io
 
 ### 상태 조회
 ```bash
-curl http://localhost:8000/status
+curl -H "X-API-Key: <API_KEY>" http://localhost:8000/status
 ```
 
 ### 워커 스케일링
 ```bash
 curl -X POST http://localhost:8000/scale \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"cc":"us","replicas":3}'
 ```
 
@@ -68,6 +80,7 @@ curl -X POST http://localhost:8000/scale \
 ```bash
 curl -X POST http://localhost:8000/rotate \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"name":"gluetun-us-1"}'
 ```
 
@@ -75,6 +88,7 @@ curl -X POST http://localhost:8000/rotate \
 ```bash
 curl -X POST http://localhost:8000/move \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"name":"gluetun-us-1","cc":"jp"}'
 ```
 
@@ -82,13 +96,18 @@ curl -X POST http://localhost:8000/move \
 ```bash
 curl -X POST http://localhost:8000/map-user \
   -H 'Content-Type: application/json' \
+  -H 'X-API-Key: <API_KEY>' \
   -d '{"user":"us-rotate","cc":"us"}'
 ```
 
 ### 워커 삭제
 ```bash
-curl -X DELETE "http://localhost:8000/worker?name=gluetun-us-1"
+curl -X DELETE -H "X-API-Key: <API_KEY>" "http://localhost:8000/worker?name=gluetun-us-1"
 ```
+
+## 자세한 가이드
+
+더 자세한 설치/운영/문제 해결 가이드는 `docs/USER_GUIDE.ko.md`를 참고하세요.
 
 ## 지원 국가 코드
 
